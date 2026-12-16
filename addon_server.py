@@ -77,7 +77,10 @@ def get_token() -> str:
         if not _creds.valid:
             _creds.refresh(GRequest())
             if not SA_FILE:
-                Path(TOKEN_FILE).write_text(_creds.to_json())
+                try:
+                    Path(TOKEN_FILE).write_text(_creds.to_json())
+                except OSError as e:  # read-only mount (e.g. hosted secret files)
+                    print(f"[warn] could not save refreshed token: {e}", file=sys.stderr)
         return _creds.token
 
 
@@ -283,6 +286,11 @@ def create_app():
         return (f"<h3>Google Drive Stremio addon</h3>"
                 f"<p>Install URL: <code>{base()}/manifest.json</code></p>"
                 f"<p>Series: {', '.join(s['name'] for s in SERIES.values())}</p>")
+
+    @app.route("/healthz")
+    def healthz():
+        # liveness only: no secret needed and no Drive call, so it is fast and leaks nothing
+        return jsonify({"status": "ok"})
 
     app.register_blueprint(bp)
     return app

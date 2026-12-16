@@ -18,7 +18,7 @@ VOLUME /data
 EXPOSE 7000
 
 HEALTHCHECK --interval=60s --timeout=5s --retries=3 \
-  CMD python -c "import os,urllib.request as u; s=os.environ.get('ADDON_SECRET','').strip('/'); u.urlopen('http://127.0.0.1:%s/%smanifest.json' % (os.environ.get('PORT','7000'), s+'/' if s else ''))" || exit 1
+  CMD python -c "import os,urllib.request as u; u.urlopen('http://127.0.0.1:%s/healthz' % os.environ.get('PORT','7000'), timeout=4)" || exit 1
 
 # Series come from the SERIES env var (see docker-compose.yml / .env)
 CMD ["python", "addon_server.py"]
