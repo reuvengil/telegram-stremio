@@ -1,0 +1,32 @@
+# --- Secrets (never commit these) ---
+.env
+credentials.json
+token.json
+service-account*.json
+*.session
+*.session-journal
+tg_session*
+
+# --- Temp download folders ---
+tmp/
+tg_tmp/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# --- Editor / OS ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# --- Downloaded media ---
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.webm

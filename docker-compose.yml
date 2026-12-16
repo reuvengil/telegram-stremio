@@ -1,0 +1,13 @@
+services:
+  stremio-gdrive:
+    build: .
+    container_name: stremio-gdrive
+    restart: unless-stopped
+    ports:
+      - "7000:7000"
+    env_file: .env            # SERIES, ADDON_SECRET, PUBLIC_URL, ...
+    environment:
+      TOKEN_FILE: /data/token.json
+      # SERVICE_ACCOUNT_FILE: /data/service-account.json   # optional alternative to token.json
+    volumes:
+      - ./data:/data          # put token.json (or service-account.json) here; must be writable
