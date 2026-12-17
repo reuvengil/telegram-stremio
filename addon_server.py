@@ -24,6 +24,11 @@ Settings (command line or .env):
   PUBLIC_URL              public base URL if behind a tunnel/proxy, e.g. https://my.example.com
   LIST_TTL                seconds to cache the Drive listing (default 30)
   TOKEN_FILE              OAuth token from tg_to_drive.py (default token.json)
+  GCP_PROJECT, GCP_REGION, CLOUD_RUN_JOB
+                           run the Telegram -> Drive copy as a Cloud Run Job when you press "Add"
+                           (job name defaults to tg-migrate; the service account in SERVICE_ACCOUNT_FILE
+                           needs roles/run.developer on that job). Without them "Add" only reports
+                           that nothing is connected.
   SERVICE_ACCOUNT_FILE    use a Google service account instead (share the folder with its email;
                           give it Editor if you want to use the delete button)
   EPISODE_REGEX           optional regex, group 1 = episode number
@@ -63,6 +68,11 @@ GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
 ALLOWED_EMAILS = {e.strip().lower() for e in re.split(r"[,;]", os.environ.get("ALLOWED_EMAIL", "")) if e.strip()}
 TOKENINFO = "https://oauth2.googleapis.com/tokeninfo"
 _verified = {}  # sha256(access token) -> unix time until which we trust the last check
+_token_exp = {}  # sha256(access token) -> unix time when Google expires it
+GCP_PROJECT = os.environ.get("GCP_PROJECT", "").strip()
+GCP_REGION = os.environ.get("GCP_REGION", "").strip()
+CLOUD_RUN_JOB = os.environ.get("CLOUD_RUN_JOB", "tg-migrate").strip()
+RUN_API = "https://run.googleapis.com/v2"
 SECRET = os.environ.get("ADDON_SECRET", "").strip("/")
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")
 
@@ -95,6 +105,94 @@ def get_token() -> str:
 
 def auth_headers():
     return {"Authorization": f"Bearer {get_token()}"}
+
+
+# ------------------------------------------------------------ Cloud Run Job (Telegram -> Drive)
+_gcp_creds = None
+_job_lock = threading.Lock()
+
+
+def job_enabled() -> bool:
+    return bool(GCP_PROJECT and GCP_REGION and CLOUD_RUN_JOB and SA_FILE)
+
+
+def gcp_token() -> str:
+    """Access token of the service account for the Cloud Run API (separate from the read-only Drive one)."""
+    global _gcp_creds
+    with _cred_lock:
+        if _gcp_creds is None:
+            from google.oauth2 import service_account
+            _gcp_creds = service_account.Credentials.from_service_account_file(
+                SA_FILE, scopes=["https://www.googleapis.com/auth/cloud-platform"])
+        if not _gcp_creds.valid:
+            _gcp_creds.refresh(GRequest())
+        return _gcp_creds.token
+
+
+def _job_path() -> str:
+    return f"{RUN_API}/projects/{GCP_PROJECT}/locations/{GCP_REGION}/jobs/{CLOUD_RUN_JOB}"
+
+
+def _run_api(method: str, url: str, **kw):
+    r = requests.request(method, url, headers={"Authorization": f"Bearer {gcp_token()}"}, timeout=30, **kw)
+    if r.status_code >= 400:
+        try:
+            msg = r.json()["error"]["message"]
+        except Exception:
+            msg = r.text[:200]
+        raise RuntimeError(f"Cloud Run API {r.status_code}: {msg}")
+    return r.json() if r.content else {}
+
+
+def _run_info(ex: dict) -> dict:
+    """Condense a Cloud Run execution into what the page shows."""
+    if ex.get("completionTime"):
+        if ex.get("cancelledCount"):
+            status = "cancelled"
+        elif ex.get("failedCount"):
+            status = "failed"
+        else:
+            status = "succeeded"
+    elif ex.get("runningCount") or ex.get("startTime"):
+        status = "running"
+    else:
+        status = "queued"
+    args = []
+    try:
+        args = ex["template"]["containers"][0].get("args") or []
+    except (KeyError, IndexError, TypeError):
+        pass
+    flat = " ".join(a.replace("=", " ") for a in args).split()
+    def opt(name):
+        return flat[flat.index(name) + 1] if name in flat and flat.index(name) + 1 < len(flat) else None
+    folder = opt("--folder-id")
+    series = next((s["name"] for s in SERIES.values() if s["folder"] == folder), None)
+    return {"id": ex.get("name", "").rsplit("/", 1)[-1], "status": status, "created": ex.get("createTime"),
+            "finished": ex.get("completionTime"), "series": series,
+            "start": opt("--start"), "end": opt("--end")}
+
+
+def list_runs(limit: int = 10) -> list:
+    data = _run_api("GET", f"{_job_path()}/executions", params={"pageSize": limit})
+    return [_run_info(e) for e in data.get("executions", [])]
+
+
+def start_job(series: dict, start: int, end: int, drive_token: str = "", token_seconds: int = 0) -> dict:
+    """Start one execution of the Cloud Run Job. Raises RuntimeError('busy: ...') if one is already active."""
+    with _job_lock:
+        active = [r for r in list_runs(5) if r["status"] in ("running", "queued")]
+        if active:
+            raise RuntimeError(f"busy: run {active[0]['id']} is still {active[0]['status']}")
+        args = [f"--channel={series['channel']}", "--start", str(start), "--end", str(end),
+                "--folder-id", series["folder"]]
+        override = {"args": args}
+        if drive_token:  # your sign-in token (valid ~1 h) is used for this run only; the job stops before it expires
+            override["env"] = [{"name": "GOOGLE_ACCESS_TOKEN", "value": drive_token}]
+            args += ["--deadline-seconds", str(max(60, token_seconds - 120))]
+        body = {"overrides": {"containerOverrides": [override]}}
+        op = _run_api("POST", f"{_job_path()}:run", json=body)
+    name = (op.get("metadata") or {}).get("name") or op.get("name", "")
+    return {"id": name.rsplit("/", 1)[-1]}
 
 
 def list_folder(folder_id: str):
@@ -329,8 +427,9 @@ def create_app():
         if str(info.get("email_verified")).lower() != "true" or info.get("email", "").lower() not in ALLOWED_EMAILS:
             return jerr("This Google account is not allowed", 403)
         if len(_verified) > 200:
-            _verified.clear()
+            _verified.clear(); _token_exp.clear()
         _verified[key] = time.time() + min(int(info.get("expires_in", 0)), 300)
+        _token_exp[key] = time.time() + int(info.get("expires_in", 0))
         return None
 
     @bp.route("/configure")
@@ -375,11 +474,17 @@ def create_app():
         return jsonify({"id": sid, "name": SERIES[sid]["name"], "channel": bool(SERIES[sid]["channel"]),
                         "episodes": eps})
 
-    def start_add_job(series: dict, start: int, end: int):
-        """TODO: Telegram -> Drive migration for episodes start..end of this series.
-        series["channel"] is the Telegram channel id, series["folder"] the Drive folder id.
-        Intentionally empty for now."""
-        return None
+    @bp.route("/admin/jobs")
+    def admin_jobs():
+        err = google_auth_error()
+        if err:
+            return err
+        if not job_enabled():
+            return jsonify({"enabled": False, "runs": []})
+        try:
+            return jsonify({"enabled": True, "runs": list_runs(10)})
+        except Exception as e:
+            return jerr(str(e), 502)
 
     @bp.route("/admin/series/<key>/add", methods=["POST"])
     def admin_add(key):
@@ -399,9 +504,26 @@ def create_app():
         s = SERIES[sid]
         if not s["channel"]:
             return jerr("No Telegram channel configured for this series (4th field of SERIES)", 400)
-        start_add_job(s, start, end)
-        print(f"[admin] add requested: {s['name']} {start}-{end} (channel {s['channel']}) - not implemented yet")
-        return jsonify({"accepted": True, "implemented": False, "series": s["name"],
+        if not job_enabled():
+            print(f"[admin] add requested: {s['name']} {start}-{end} - no Cloud Run job configured")
+            return jsonify({"accepted": True, "implemented": False, "series": s["name"],
+                            "start": start, "end": end}), 202
+        try:
+            tok = request.headers.get("Authorization", "")[7:].strip()
+            left = int(_token_exp.get(hashlib.sha256(tok.encode()).hexdigest(), 0) - time.time())
+            if left < 600:
+                return jerr("Your Google sign-in expires in less than 10 minutes. Sign out and in again, then retry.", 401)
+            run = start_job(s, start, end, tok, left)
+        except RuntimeError as e:
+            if str(e).startswith("busy:"):
+                return jerr("A copy is already running (" + str(e)[5:].strip() + "). Wait until it finishes.", 409)
+            print(f"[admin] could not start job: {e}", file=sys.stderr)
+            return jerr(str(e), 502)
+        except Exception as e:
+            print(f"[admin] could not start job: {e}", file=sys.stderr)
+            return jerr(f"Could not start the job: {e}", 502)
+        print(f"[admin] started run {run['id']}: {s['name']} {start}-{end}")
+        return jsonify({"accepted": True, "implemented": True, "run": run["id"], "series": s["name"],
                         "start": start, "end": end}), 202
 
     @bp.route("/")

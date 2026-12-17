@@ -1,0 +1,6 @@
+# Builds Dockerfile.job (the root Dockerfile is the Stremio addon).
+# Used by: gcloud builds submit --config cloudbuild.job.yaml --substitutions _IMAGE=...
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-f", "Dockerfile.job", "-t", "${_IMAGE}", "."]
+images: ["${_IMAGE}"]

@@ -243,6 +243,43 @@
       background: var(--card)
     }
 
+    #runs {
+      list-style: none;
+      margin: .5rem 0 0;
+      padding: 0;
+      display: grid;
+      gap: .35rem
+    }
+
+    #runs li {
+      display: flex;
+      flex-wrap: wrap;
+      gap: .5rem;
+      align-items: center;
+      padding: .35rem .6rem;
+      border: 1px solid var(--line);
+      border-radius: 8px
+    }
+
+    .badge {
+      padding: .05rem .5rem;
+      border-radius: 999px;
+      font-size: .78rem;
+      border: 1px solid var(--line)
+    }
+
+    .badge.running,
+    .badge.queued {
+      border-color: var(--accent);
+      color: var(--accent)
+    }
+
+    .badge.failed,
+    .badge.cancelled {
+      border-color: var(--danger);
+      color: var(--danger)
+    }
+
     .row {
       display: flex;
       flex-wrap: wrap;
@@ -332,6 +369,10 @@
             <button id="addBtn" class="primary" type="submit">Add</button>
           </form>
           <p id="addMsg" class="small muted" style="margin:.5rem 0 0"></p>
+          <div id="runsBox" hidden>
+            <h4 style="margin:1rem 0 0">Recent runs</h4>
+            <ul id="runs"></ul>
+          </div>
         </section>
       </div>
     </main>
@@ -426,9 +467,9 @@
     }
 
     // signed in again while the page is open (token expired): same flow, no view change
-    async function ensureToken() {
+    async function ensureToken(minMinutes) {   // minMinutes: ask Google for a new token if the current one has less left
       if (!state.cfg.enabled) throw new Error("Sign-in is not configured on the server (GOOGLE_CLIENT_ID / ALLOWED_EMAIL)");
-      if (signedIn()) return auth.token;
+      if (signedIn() && (!minMinutes || auth.exp - Date.now() > minMinutes * 60000)) return auth.token;
       const t = await requestToken(); saveSession(); renderHeader(); return t;
     }
 
@@ -454,11 +495,12 @@
     function showLogin(msg) {
       state.sel.clear(); state.sid = null; state.eps = []; state.list = [];
       $("series").textContent = ""; $("panel").hidden = true; $("grid").textContent = "";
+      clearTimeout(runTimer); hadActive = false; $("runsBox").hidden = true; $("runs").textContent = "";
       $("appView").hidden = true; $("loginView").hidden = false; $("loginMsg").textContent = msg || "";
     }
 
     function showApp() {
-      $("loginView").hidden = true; $("appView").hidden = false; renderHeader(); loadSeries();
+      $("loginView").hidden = true; $("appView").hidden = false; renderHeader(); loadSeries(); pollRuns();
     }
 
     $("signin").addEventListener("click", async () => {
@@ -585,13 +627,46 @@
       await focusSeries(state.sid, true); loadCounts();
     });
 
-    // ---------------- add (server checks your Google token; the job itself is a placeholder) ----------------
+    // ---------------- add: the server starts a Cloud Run Job; this page shows its progress ----------------
+    const when = iso => iso ? new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+    let runTimer = null, hadActive = false;
+
+    function renderRuns(runs) {
+      const ul = $("runs"); ul.textContent = "";
+      for (const r of runs) {
+        const li = document.createElement("li");
+        const b = document.createElement("span"); b.className = "badge " + r.status; b.textContent = r.status;
+        const t = document.createElement("span");
+        t.textContent = (r.series || "?") + (r.start ? " " + r.start + "-" + r.end : "");
+        const d = document.createElement("span"); d.className = "muted small"; d.textContent = when(r.created);
+        li.append(b, t, d); ul.appendChild(li);
+      }
+      $("runsBox").hidden = runs.length === 0;
+    }
+
+    async function pollRuns(once) {
+      clearTimeout(runTimer);
+      if (!signedIn() || !state.cfg.enabled) return;
+      let res;
+      try { res = await api("admin/jobs", undefined, auth.token); }
+      catch (_) { runTimer = setTimeout(pollRuns, 30000); return; }
+      if (!res.enabled) { $("runsBox").hidden = true; return; }
+      renderRuns(res.runs);
+      const active = res.runs.some(r => r.status === "running" || r.status === "queued");
+      if (hadActive && !active) { toast("Copy finished - refreshing episodes"); if (state.sid) focusSeries(state.sid, true); loadCounts(); }
+      hadActive = active;
+      if (active) runTimer = setTimeout(pollRuns, 10000);
+    }
+
     $("addForm").addEventListener("submit", async ev => {
       ev.preventDefault();
       try {
-        const token = await ensureToken();
+        const token = await ensureToken(20);   // a copy run uses this token, so make sure it has plenty of time left
         const r = await api("admin/series/" + encodeURIComponent(state.sid) + "/add", { start: +$("from").value, end: +$("to").value }, token);
-        $("addMsg").textContent = "Request accepted for episodes " + r.start + "-" + r.end + (r.implemented ? "." : " (the server endpoint is a placeholder - nothing is downloaded yet).");
+        $("addMsg").textContent = r.implemented
+          ? "Started copying episodes " + r.start + "-" + r.end + ". The run uses your Google sign-in (about an hour), so a long range may stop early - press Add again for the rest."
+          : "Request accepted for episodes " + r.start + "-" + r.end + ", but no copy job is connected on the server (set GCP_PROJECT, GCP_REGION and CLOUD_RUN_JOB).";
+        if (r.implemented) { hadActive = true; pollRuns(); }
       } catch (e) { $("addMsg").textContent = ""; toast(e.message, true); }
     });
 

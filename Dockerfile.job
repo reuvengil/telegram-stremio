@@ -1,0 +1,18 @@
+# Cloud Run Job image: runs tg_to_drive.py once per execution, then exits.
+# Arguments (series range, folder, channel) are supplied per execution.
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app
+COPY requirements-job.txt .
+RUN pip install -r requirements-job.txt
+
+COPY tg_to_drive.py .
+
+# Secrets come from environment variables (Secret Manager):
+#   TG_API_ID, TG_API_HASH, TG_SESSION_STRING, GOOGLE_TOKEN_JSON
+# Cloud Run's writable disk lives in memory, so give the job >= 1 GiB (see deploy_job.sh)
+ENTRYPOINT ["python", "tg_to_drive.py", "--workdir", "/tmp/tg"]
+CMD ["--help"]
