@@ -7,24 +7,28 @@ tg_to_drive.py appear in Stremio without restarting anything.  Video bytes are p
 Drive through this server (with HTTP Range support, so seeking works).
 
 Run:
-  python addon_server.py --series "One Piece|https://drive.google.com/drive/folders/1sKEi3...|https://poster.jpg"
-  (poster is optional; --series can be repeated for more series; folder can be a URL or a bare ID)
+  python addon_server.py --series "One Piece|https://drive.google.com/drive/folders/1sKEi3...|https://poster.jpg|-1001234567890"
+  Format: Name|FOLDER_URL_OR_ID|POSTER_URL|TELEGRAM_CHANNEL_ID  (poster and channel are optional; leave the
+  poster empty with "Name|FOLDER||-100123"; --series can be repeated for more series)
 
 Then in Stremio: Addons -> search box -> paste  http://127.0.0.1:7000/manifest.json
 (Remote/phone/TV: Stremio requires HTTPS for non-local addons - see README notes in chat.)
 
 Settings (command line or .env):
   SERIES                  same as --series; several entries separated by ';'
+  ADMIN_TOKEN             enables the admin API / delete+add buttons on /configure (send as X-Admin-Token)
   PORT                    default 7000            (--port)
   HOST                    default 127.0.0.1       (--host; use 0.0.0.0 to listen on the network)
   ADDON_SECRET            optional secret path segment: install URL becomes /<secret>/manifest.json
   PUBLIC_URL              public base URL if behind a tunnel/proxy, e.g. https://my.example.com
   LIST_TTL                seconds to cache the Drive listing (default 30)
   TOKEN_FILE              OAuth token from tg_to_drive.py (default token.json)
-  SERVICE_ACCOUNT_FILE    use a Google service account instead (share the folder with its email)
+  SERVICE_ACCOUNT_FILE    use a Google service account instead (share the folder with its email;
+                          give it Editor if you want to use the delete button)
   EPISODE_REGEX           optional regex, group 1 = episode number
 """
 import argparse
+import hmac
 import mimetypes
 import os
 import re
@@ -44,7 +48,7 @@ try:
 except ImportError:
     pass
 
-SCOPE = "https://www.googleapis.com/auth/drive.readonly"
+SCOPE = "https://www.googleapis.com/auth/drive"  # full scope: needed to move files to the trash
 API = "https://www.googleapis.com/drive/v3/files"
 VIDEO_EXT = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v", ".ts", ".wmv", ".flv"}
 mimetypes.add_type("video/x-matroska", ".mkv")
@@ -53,17 +57,17 @@ mimetypes.add_type("video/mp4", ".m4v")
 LIST_TTL = int(os.environ.get("LIST_TTL", "30"))
 TOKEN_FILE = os.environ.get("TOKEN_FILE", "token.json")
 SA_FILE = os.environ.get("SERVICE_ACCOUNT_FILE")
+ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
 SECRET = os.environ.get("ADDON_SECRET", "").strip("/")
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")
 
-SERIES = {}  # series_id -> {"name", "folder", "poster"}
+SERIES = {}  # series_id -> {"name", "folder", "poster", "channel"}
 CACHE = {}   # series_id -> {"t", "eps", "byid"}
 _cache_lock = threading.Lock()
 _cred_lock = threading.Lock()
 _creds = None
 
 
-# ------------------------------------------------------------------ auth + Drive
 def get_token() -> str:
     global _creds
     with _cred_lock:
@@ -86,6 +90,18 @@ def get_token() -> str:
 
 def auth_headers():
     return {"Authorization": f"Bearer {get_token()}"}
+
+
+def trash_file(file_id: str):
+    """Move a file to the Drive trash (recoverable). Needs Editor access to the folder."""
+    r = requests.patch(f"{API}/{file_id}", headers=auth_headers(), timeout=30,
+                       params={"supportsAllDrives": "true"}, json={"trashed": True})
+    if r.status_code >= 400:
+        try:
+            msg = r.json()["error"]["message"]
+        except Exception:
+            msg = r.text[:150]
+        raise RuntimeError(f"Drive {r.status_code}: {msg}")
 
 
 def list_folder(folder_id: str):
@@ -155,6 +171,9 @@ def snapshot(sid: str, force=False):
 
 
 # --------------------------------------------------------------------- Flask app
+CONFIGURE_FILE = Path(__file__).with_name("web") / "configure.html"
+
+
 def create_app():
     app = Flask(__name__)
     app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
@@ -165,6 +184,7 @@ def create_app():
     def cors(resp):
         resp.headers["Access-Control-Allow-Origin"] = "*"
         resp.headers["Access-Control-Allow-Headers"] = "*"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, HEAD, OPTIONS"
         return resp
 
     def base():
@@ -188,6 +208,7 @@ def create_app():
             "resources": ["catalog", "meta", "stream"],
             "types": ["series"],
             "idPrefixes": ["gdrive_"],
+            "behaviorHints": {"configurable": True, "configurationRequired": False},
             "catalogs": [{"type": "series", "id": "gdrive", "name": "Google Drive",
                           "extra": [{"name": "search", "isRequired": False}]}],
         })
@@ -281,6 +302,126 @@ def create_app():
 
         return Response(stream_with_context(gen()), status=r.status_code, headers=hdr)
 
+    # ----------------------------------------------------- configure page + admin API
+    def jerr(msg, code):
+        return Response(jsonify(error=msg).get_data(), status=code, mimetype="application/json")
+
+    def find_series(key):
+        """Series id, or a case-insensitive name; None if unknown or ambiguous."""
+        if key in SERIES:
+            return key
+        hits = [sid for sid, s in SERIES.items() if s["name"].lower() == key.strip().lower()]
+        return hits[0] if len(hits) == 1 else None
+
+    def admin_error():
+        """None if the request carries a valid admin token, else an error response."""
+        if not ADMIN_TOKEN:
+            return jerr("Admin API disabled: set ADMIN_TOKEN on the server", 503)
+        if not hmac.compare_digest(request.headers.get("X-Admin-Token", ""), ADMIN_TOKEN):
+            time.sleep(0.5)  # slow down guessing
+            return jerr("Invalid admin token", 401)
+        return None
+
+    @bp.route("/configure")
+    def configure():
+        """Page opened by Stremio's 'Configure' button (in the browser, not inside Stremio)."""
+        return Response(CONFIGURE_FILE.read_text(encoding="utf-8"), mimetype="text/html")
+
+    @bp.route("/api/series")
+    def api_series():
+        out = []
+        for sid, s in SERIES.items():
+            item = {"id": sid, "name": s["name"], "channel": bool(s["channel"])}
+            try:
+                nums = sorted(ep for (_, ep) in snapshot(sid)["eps"])
+                item.update(episodes=len(nums), first=nums[0] if nums else None, last=nums[-1] if nums else None)
+            except Exception as e:
+                item["error"] = str(e)
+            out.append(item)
+        return jsonify(out)
+
+    @bp.route("/api/series/<key>/episodes")
+    def api_episodes(key):
+        sid = find_series(key)
+        if not sid:
+            return jerr("Unknown series", 404)
+        snap = snapshot(sid, force=request.args.get("refresh") == "1")
+        eps = [{"season": s, "episode": e, "files": len(fs),
+                "size": sum(int(f.get("size", 0)) for f in fs)}
+               for (s, e), fs in sorted(snap["eps"].items())]
+        return jsonify({"id": sid, "name": SERIES[sid]["name"], "channel": bool(SERIES[sid]["channel"]),
+                        "episodes": eps})
+
+    @bp.route("/admin/series/<key>/delete", methods=["POST"])
+    def admin_delete(key):
+        err = admin_error()
+        if err:
+            return err
+        sid = find_series(key)
+        if not sid:
+            return jerr("Unknown series", 404)
+        body = request.get_json(silent=True) or {}
+        try:
+            wanted = set()
+            for e in body.get("episodes", []):
+                wanted.add((int(e.get("season", 1)), int(e["episode"])) if isinstance(e, dict) else (1, int(e)))
+        except (TypeError, ValueError, KeyError):
+            return jerr('Bad "episodes": use [650, 651] or [{"season":1,"episode":650}]', 400)
+        if not wanted:
+            return jerr("No episodes given", 400)
+        if len(wanted) > 500:
+            return jerr("Too many episodes in one request (max 500)", 400)
+
+        snap = snapshot(sid, force=True)
+        targets, missing = [], []
+        for k in sorted(wanted):
+            if k in snap["eps"]:
+                targets += [(k, f) for f in snap["eps"][k]]
+            else:
+                missing.append({"season": k[0], "episode": k[1]})
+        info = lambda k, f: {"season": k[0], "episode": k[1], "file": f["name"]}
+        if body.get("dry_run"):
+            return jsonify({"dry_run": True, "would_trash": [info(k, f) for k, f in targets], "missing": missing})
+        trashed, failed = [], []
+        for k, f in targets:
+            try:
+                trash_file(f["id"])
+                trashed.append(info(k, f))
+            except Exception as e:
+                failed.append({**info(k, f), "error": str(e)[:200]})
+        snapshot(sid, force=True)
+        print(f"[admin] {SERIES[sid]['name']}: trashed {len(trashed)} file(s), {len(failed)} failed")
+        return jsonify({"trashed": trashed, "failed": failed, "missing": missing}), (200 if not failed else 207)
+
+    def start_add_job(series: dict, start: int, end: int):
+        """TODO: Telegram -> Drive migration for episodes start..end of this series.
+        series["channel"] is the Telegram channel id, series["folder"] the Drive folder id.
+        Intentionally empty for now."""
+        return None
+
+    @bp.route("/admin/series/<key>/add", methods=["POST"])
+    def admin_add(key):
+        err = admin_error()
+        if err:
+            return err
+        sid = find_series(key)
+        if not sid:
+            return jerr("Unknown series", 404)
+        body = request.get_json(silent=True) or {}
+        try:
+            start, end = int(body["start"]), int(body["end"])
+        except (TypeError, ValueError, KeyError):
+            return jerr('Send JSON like {"start": 651, "end": 700}', 400)
+        if start < 1 or end < start or end - start > 500:
+            return jerr("Range must satisfy 1 <= start <= end, at most 501 episodes", 400)
+        s = SERIES[sid]
+        if not s["channel"]:
+            return jerr("No Telegram channel configured for this series (4th field of SERIES)", 400)
+        start_add_job(s, start, end)
+        print(f"[admin] add requested: {s['name']} {start}-{end} (channel {s['channel']}) - not implemented yet")
+        return jsonify({"accepted": True, "implemented": False, "series": s["name"],
+                        "start": start, "end": end}), 202
+
     @bp.route("/")
     def home():
         return (f"<h3>Google Drive Stremio addon</h3>"
@@ -300,12 +441,13 @@ def create_app():
 def add_series(spec: str):
     parts = [p.strip() for p in spec.split("|")]
     if len(parts) < 2:
-        sys.exit(f'Bad --series "{spec}". Use: "Name|FOLDER_URL_OR_ID|optional poster URL"')
+        sys.exit(f'Bad --series "{spec}". Use: "Name|FOLDER_URL_OR_ID|poster URL (optional)|TELEGRAM_CHANNEL_ID (optional)"')
     name, folder = parts[0], parts[1]
     m = re.search(r"/folders/([\w-]+)", folder)
     folder = m.group(1) if m else folder
     sid = "gdrive_" + folder
-    SERIES[sid] = {"name": name, "folder": folder, "poster": parts[2] if len(parts) > 2 else ""}
+    SERIES[sid] = {"name": name, "folder": folder, "poster": parts[2] if len(parts) > 2 else "",
+                  "channel": parts[3] if len(parts) > 3 else ""}
 
 
 def main():

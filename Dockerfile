@@ -12,6 +12,7 @@ COPY requirements.txt .
 RUN pip install -r requirements.txt
 
 COPY addon_server.py tg_to_drive.py ./
+COPY web ./web
 
 # token.json (or a service-account file) lives in a mounted volume, never in the image
 VOLUME /data
