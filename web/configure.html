@@ -34,6 +34,10 @@
       box-sizing: border-box
     }
 
+    [hidden] {
+      display: none !important
+    }
+
     body {
       margin: 0;
       font: 15px/1.45 system-ui, -apple-system, Segoe UI, sans-serif;
@@ -120,8 +124,47 @@
 
     #auth {
       display: flex;
-      gap: .5rem;
+      gap: .6rem;
       align-items: center
+    }
+
+    #who {
+      text-align: right;
+      line-height: 1.25
+    }
+
+    #loginView {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem
+    }
+
+    .login-card {
+      width: min(380px, 100%);
+      padding: 2rem 1.5rem;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--card);
+      text-align: center
+    }
+
+    .login-card h1 {
+      font-size: 1.3rem;
+      margin-bottom: .4rem
+    }
+
+    .login-card button {
+      width: 100%;
+      margin-top: 1.25rem;
+      padding: .7rem 1rem
+    }
+
+    #loginMsg {
+      min-height: 1.3em;
+      margin: .9rem 0 0;
+      color: var(--danger)
     }
 
     #notice {
@@ -241,48 +284,58 @@
 </head>
 
 <body>
-  <header>
-    <h1>Google Drive addon</h1>
-    <div id="auth">
-      <span id="who" class="small muted"></span>
-      <button id="signin" type="button" hidden>Sign in with Google</button>
-      <button id="signout" type="button" hidden>Sign out</button>
+  <div id="loginView" hidden>
+    <div class="login-card">
+      <h1>Google Drive addon</h1>
+      <p class="muted small" style="margin:0">Sign in with Google to manage your episodes.</p>
+      <button id="signin" class="primary" type="button">Sign in with Google</button>
+      <p id="loginMsg" class="small" role="alert"></p>
     </div>
-  </header>
+  </div>
 
-  <main>
-    <p id="notice" class="small" hidden></p>
-    <div id="series" role="group" aria-label="Series"></div>
-    <p id="empty" class="muted" hidden>No series configured.</p>
-
-    <div id="panel" hidden>
-      <h2 id="title"></h2>
-      <p id="summary" class="muted small"></p>
-
-      <div class="toolbar">
-        <label class="tile" style="padding:.4rem .7rem"><input id="all" type="checkbox"> Select all</label>
-        <input id="range" type="text" placeholder="range, e.g. 650-700, 705" size="22" aria-label="Select by range">
-        <button id="rangeBtn" type="button">Select range</button>
-        <button id="clear" type="button">Clear</button>
-        <span class="grow"></span>
-        <button id="refresh" type="button">Refresh</button>
-        <button id="del" class="danger" type="button" disabled>Delete selected (0)</button>
+  <div id="appView" hidden>
+    <header>
+      <h1>Google Drive addon</h1>
+      <div id="auth">
+        <span id="who" class="small" hidden></span>
+        <button id="signout" type="button" hidden>Log out</button>
       </div>
+    </header>
 
-      <div id="grid"></div>
-      <p id="noeps" class="muted" hidden>No episodes found in this folder yet.</p>
+    <main>
+      <p id="notice" class="small" hidden></p>
+      <div id="series" role="group" aria-label="Series"></div>
+      <p id="empty" class="muted" hidden>No series configured.</p>
 
-      <section class="box">
-        <h3 style="margin:0 0 .5rem">Add new episodes</h3>
-        <form id="addForm" class="row">
-          <label>From <input id="from" type="number" min="1" required style="width:6.5rem"></label>
-          <label>To <input id="to" type="number" min="1" required style="width:6.5rem"></label>
-          <button id="addBtn" class="primary" type="submit">Add</button>
-        </form>
-        <p id="addMsg" class="small muted" style="margin:.5rem 0 0"></p>
-      </section>
-    </div>
-  </main>
+      <div id="panel" hidden>
+        <h2 id="title"></h2>
+        <p id="summary" class="muted small"></p>
+
+        <div class="toolbar">
+          <label class="tile" style="padding:.4rem .7rem"><input id="all" type="checkbox"> Select all</label>
+          <input id="range" type="text" placeholder="range, e.g. 650-700, 705" size="22" aria-label="Select by range">
+          <button id="rangeBtn" type="button">Select range</button>
+          <button id="clear" type="button">Clear</button>
+          <span class="grow"></span>
+          <button id="refresh" type="button">Refresh</button>
+          <button id="del" class="danger" type="button" disabled>Delete selected (0)</button>
+        </div>
+
+        <div id="grid"></div>
+        <p id="noeps" class="muted" hidden>No episodes found in this folder yet.</p>
+
+        <section class="box">
+          <h3 style="margin:0 0 .5rem">Add new episodes</h3>
+          <form id="addForm" class="row">
+            <label>From <input id="from" type="number" min="1" required style="width:6.5rem"></label>
+            <label>To <input id="to" type="number" min="1" required style="width:6.5rem"></label>
+            <button id="addBtn" class="primary" type="submit">Add</button>
+          </form>
+          <p id="addMsg" class="small muted" style="margin:.5rem 0 0"></p>
+        </section>
+      </div>
+    </main>
+  </div>
 
   <dialog id="dlg">
     <form method="dialog">
@@ -304,9 +357,10 @@
     //  - add:    the token is sent to the server, which checks it belongs to an allowed account
     // All server URLs are relative, so a secret path prefix (".../<secret>/configure") is kept automatically.
     const $ = id => document.getElementById(id);
-    const SCOPES = "https://www.googleapis.com/auth/drive openid email";
+    const SCOPES = "https://www.googleapis.com/auth/drive openid email profile";
     const state = { list: [], sid: null, eps: [], channel: false, sel: new Set(), cfg: { enabled: false, clientId: "" } };
-    const auth = { token: null, exp: 0, email: "" };
+    const auth = { token: null, exp: 0, email: "", name: "" };
+    const signedIn = () => !!auth.token && Date.now() < auth.exp;
     const key = e => e.season + ":" + e.episode;
     const mb = n => Math.round(n / 1e6);
     const totalSize = e => e.files.reduce((n, f) => n + f.size, 0);
@@ -320,8 +374,8 @@
       const opt = { headers: {} };
       if (body !== undefined) {
         opt.method = "POST"; opt.body = JSON.stringify(body); opt.headers["Content-Type"] = "application/json";
-        if (token) opt.headers["Authorization"] = "Bearer " + token;
       }
+      if (token) opt.headers["Authorization"] = "Bearer " + token;
       const r = await fetch(path, opt);
       let data = null; try { data = await r.json(); } catch (_) { }
       if (!r.ok) throw new Error((data && data.error) || ("HTTP " + r.status));
@@ -358,45 +412,68 @@
         });
         client.requestAccessToken({ prompt: "" });
       });
-      auth.token = r.access_token; auth.exp = Date.now() + (Number(r.expires_in || 3600) - 60) * 1000; auth.email = "";
-      try { // show which account is signed in
+      auth.token = r.access_token; auth.exp = Date.now() + (Number(r.expires_in || 3600) - 60) * 1000; auth.email = ""; auth.name = "";
+      try { // which account signed in
         const u = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", { headers: { Authorization: "Bearer " + auth.token } });
-        if (u.ok) auth.email = (await u.json()).email || "";
+        if (u.ok) { const d = await u.json(); auth.email = d.email || ""; auth.name = d.name || ""; }
       } catch (_) { }
-      try { sessionStorage.setItem("gauth", JSON.stringify(auth)); } catch (_) { }
-      renderAuth();
       return auth.token;
     }
 
+    function saveSession() { try { sessionStorage.setItem("gauth", JSON.stringify(auth)); } catch (_) { } }
+    function restoreSession() {
+      try { const o = JSON.parse(sessionStorage.getItem("gauth") || "null"); if (o && o.exp > Date.now()) Object.assign(auth, o); } catch (_) { }
+    }
+
+    // signed in again while the page is open (token expired): same flow, no view change
     async function ensureToken() {
       if (!state.cfg.enabled) throw new Error("Sign-in is not configured on the server (GOOGLE_CLIENT_ID / ALLOWED_EMAIL)");
-      if (auth.token && Date.now() < auth.exp) return auth.token;
-      return requestToken();
+      if (signedIn()) return auth.token;
+      const t = await requestToken(); saveSession(); renderHeader(); return t;
     }
 
-    function signOut() {
-      const t = auth.token; auth.token = null; auth.exp = 0; auth.email = "";
+    function clearAuth() {
+      const t = auth.token; auth.token = null; auth.exp = 0; auth.email = ""; auth.name = "";
       try { sessionStorage.removeItem("gauth"); } catch (_) { }
       try { if (t && window.google && google.accounts) google.accounts.oauth2.revoke(t, () => { }); } catch (_) { }
-      renderAuth();
     }
 
-    function renderAuth() {
-      const signedIn = !!auth.token && Date.now() < auth.exp;
-      $("signin").hidden = !state.cfg.enabled || signedIn; $("signout").hidden = !signedIn;
-      $("who").textContent = signedIn ? ("Signed in" + (auth.email ? ": " + auth.email : "")) : "";
-      const n = $("notice");
-      n.hidden = state.cfg.enabled;
-      if (!state.cfg.enabled) n.textContent = "Viewing only: set GOOGLE_CLIENT_ID and ALLOWED_EMAIL on the server to enable sign-in, delete and add.";
+    // ---------------- views: login <-> configure ----------------
+    function renderHeader() {
+      const on = signedIn() && state.cfg.enabled;
+      $("who").hidden = !on; $("signout").hidden = !on;
+      if (on) {
+        $("who").textContent = ""; const n = document.createElement("div"); n.textContent = auth.name || auth.email || "Signed in";
+        $("who").appendChild(n);
+        if (auth.name && auth.email) { const m = document.createElement("div"); m.className = "muted"; m.textContent = auth.email; $("who").appendChild(m); }
+      }
+      const note = $("notice"); note.hidden = state.cfg.enabled;
+      if (!state.cfg.enabled) note.textContent = "Viewing only: set GOOGLE_CLIENT_ID and ALLOWED_EMAIL on the server to enable sign-in, delete and add.";
     }
-    $("signin").addEventListener("click", () => requestToken().catch(e => toast(e.message, true)));
-    $("signout").addEventListener("click", signOut);
+
+    function showLogin(msg) {
+      state.sel.clear(); state.sid = null; state.eps = []; state.list = [];
+      $("series").textContent = ""; $("panel").hidden = true; $("grid").textContent = "";
+      $("appView").hidden = true; $("loginView").hidden = false; $("loginMsg").textContent = msg || "";
+    }
+
+    function showApp() {
+      $("loginView").hidden = true; $("appView").hidden = false; renderHeader(); loadSeries();
+    }
+
+    $("signin").addEventListener("click", async () => {
+      $("loginMsg").textContent = ""; $("signin").disabled = true;
+      try {
+        const token = await requestToken();
+        await api("admin/me", undefined, token);   // the server checks this Google account is allowed
+        saveSession(); showApp();
+      } catch (e) { clearAuth(); $("loginMsg").textContent = e.message; }
+      finally { $("signin").disabled = false; }
+    });
+    $("signout").addEventListener("click", () => { clearAuth(); showLogin(); });
 
     // ---------------- series + episodes ----------------
     async function loadSeries() {
-      try { state.cfg = await api("api/config"); } catch (_) { }
-      try { const saved = JSON.parse(sessionStorage.getItem("gauth") || "null"); if (saved && saved.exp > Date.now()) Object.assign(auth, saved); } catch (_) { }
-      renderAuth();
       try { state.list = await api("api/series"); } catch (e) { toast("Could not load series: " + e.message, true); return; }
       const box = $("series"); box.textContent = "";
       $("empty").hidden = state.list.length > 0;
@@ -528,7 +605,12 @@
       } catch (_) { }
     }
 
-    loadSeries();
+    // ---------------- start: login screen unless there is a valid sign-in ----------------
+    (async function boot() {
+      try { state.cfg = await api("api/config"); } catch (_) { }
+      restoreSession();
+      if (!state.cfg.enabled || signedIn()) showApp(); else showLogin();   // not configured -> view-only mode
+    })();
   </script>
 </body>
 

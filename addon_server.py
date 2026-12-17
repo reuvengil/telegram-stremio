@@ -338,6 +338,14 @@ def create_app():
         """Page opened by Stremio's 'Configure' button (in the browser, not inside Stremio)."""
         return Response(CONFIGURE_FILE.read_text(encoding="utf-8"), mimetype="text/html")
 
+    @bp.route("/admin/me")
+    def admin_me():
+        """Lets the page check right after sign-in that this Google account is allowed."""
+        err = google_auth_error()
+        if err:
+            return err
+        return jsonify({"ok": True})
+
     @bp.route("/api/config")
     def api_config():
         return jsonify({"clientId": GOOGLE_CLIENT_ID, "enabled": bool(GOOGLE_CLIENT_ID and ALLOWED_EMAILS)})
