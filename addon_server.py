@@ -16,7 +16,8 @@ Then in Stremio: Addons -> search box -> paste  http://127.0.0.1:7000/manifest.j
 
 Settings (command line or .env):
   SERIES                  same as --series; several entries separated by ';'
-  ADMIN_TOKEN             enables the admin API / delete+add buttons on /configure (send as X-Admin-Token)
+  GOOGLE_CLIENT_ID        OAuth client id (type "Web application") for the Google sign-in on /configure
+  ALLOWED_EMAIL           Google account(s) allowed to use delete/add on /configure (comma separated)
   PORT                    default 7000            (--port)
   HOST                    default 127.0.0.1       (--host; use 0.0.0.0 to listen on the network)
   ADDON_SECRET            optional secret path segment: install URL becomes /<secret>/manifest.json
@@ -28,7 +29,7 @@ Settings (command line or .env):
   EPISODE_REGEX           optional regex, group 1 = episode number
 """
 import argparse
-import hmac
+import hashlib
 import mimetypes
 import os
 import re
@@ -48,7 +49,7 @@ try:
 except ImportError:
     pass
 
-SCOPE = "https://www.googleapis.com/auth/drive"  # full scope: needed to move files to the trash
+SCOPE = "https://www.googleapis.com/auth/drive.readonly"  # the server only reads/streams; deleting is done by you, signed in
 API = "https://www.googleapis.com/drive/v3/files"
 VIDEO_EXT = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v", ".ts", ".wmv", ".flv"}
 mimetypes.add_type("video/x-matroska", ".mkv")
@@ -57,7 +58,11 @@ mimetypes.add_type("video/mp4", ".m4v")
 LIST_TTL = int(os.environ.get("LIST_TTL", "30"))
 TOKEN_FILE = os.environ.get("TOKEN_FILE", "token.json")
 SA_FILE = os.environ.get("SERVICE_ACCOUNT_FILE")
-ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
+# Google sign-in for the /configure page (OAuth client of type "Web application")
+GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+ALLOWED_EMAILS = {e.strip().lower() for e in re.split(r"[,;]", os.environ.get("ALLOWED_EMAIL", "")) if e.strip()}
+TOKENINFO = "https://oauth2.googleapis.com/tokeninfo"
+_verified = {}  # sha256(access token) -> unix time until which we trust the last check
 SECRET = os.environ.get("ADDON_SECRET", "").strip("/")
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")
 
@@ -90,18 +95,6 @@ def get_token() -> str:
 
 def auth_headers():
     return {"Authorization": f"Bearer {get_token()}"}
-
-
-def trash_file(file_id: str):
-    """Move a file to the Drive trash (recoverable). Needs Editor access to the folder."""
-    r = requests.patch(f"{API}/{file_id}", headers=auth_headers(), timeout=30,
-                       params={"supportsAllDrives": "true"}, json={"trashed": True})
-    if r.status_code >= 400:
-        try:
-            msg = r.json()["error"]["message"]
-        except Exception:
-            msg = r.text[:150]
-        raise RuntimeError(f"Drive {r.status_code}: {msg}")
 
 
 def list_folder(folder_id: str):
@@ -313,19 +306,41 @@ def create_app():
         hits = [sid for sid, s in SERIES.items() if s["name"].lower() == key.strip().lower()]
         return hits[0] if len(hits) == 1 else None
 
-    def admin_error():
-        """None if the request carries a valid admin token, else an error response."""
-        if not ADMIN_TOKEN:
-            return jerr("Admin API disabled: set ADMIN_TOKEN on the server", 503)
-        if not hmac.compare_digest(request.headers.get("X-Admin-Token", ""), ADMIN_TOKEN):
-            time.sleep(0.5)  # slow down guessing
-            return jerr("Invalid admin token", 401)
+    def google_auth_error():
+        """None if the request carries a Google access token of an allowed account, else an error response."""
+        if not GOOGLE_CLIENT_ID or not ALLOWED_EMAILS:
+            return jerr("Sign-in is not configured: set GOOGLE_CLIENT_ID and ALLOWED_EMAIL on the server", 503)
+        auth = request.headers.get("Authorization", "")
+        if not auth.startswith("Bearer ") or len(auth) < 12:
+            return jerr("Sign in with Google first", 401)
+        token = auth[7:].strip()
+        key = hashlib.sha256(token.encode()).hexdigest()
+        if _verified.get(key, 0) > time.time():
+            return None
+        try:
+            r = requests.get(TOKENINFO, params={"access_token": token}, timeout=10)
+        except requests.RequestException:
+            return jerr("Could not reach Google to verify the sign-in", 502)
+        if r.status_code != 200:
+            return jerr("Google sign-in is invalid or expired", 401)
+        info = r.json()
+        if info.get("aud") != GOOGLE_CLIENT_ID:
+            return jerr("This token was issued to a different application", 401)
+        if str(info.get("email_verified")).lower() != "true" or info.get("email", "").lower() not in ALLOWED_EMAILS:
+            return jerr("This Google account is not allowed", 403)
+        if len(_verified) > 200:
+            _verified.clear()
+        _verified[key] = time.time() + min(int(info.get("expires_in", 0)), 300)
         return None
 
     @bp.route("/configure")
     def configure():
         """Page opened by Stremio's 'Configure' button (in the browser, not inside Stremio)."""
         return Response(CONFIGURE_FILE.read_text(encoding="utf-8"), mimetype="text/html")
+
+    @bp.route("/api/config")
+    def api_config():
+        return jsonify({"clientId": GOOGLE_CLIENT_ID, "enabled": bool(GOOGLE_CLIENT_ID and ALLOWED_EMAILS)})
 
     @bp.route("/api/series")
     def api_series():
@@ -346,52 +361,11 @@ def create_app():
         if not sid:
             return jerr("Unknown series", 404)
         snap = snapshot(sid, force=request.args.get("refresh") == "1")
-        eps = [{"season": s, "episode": e, "files": len(fs),
-                "size": sum(int(f.get("size", 0)) for f in fs)}
+        eps = [{"season": s, "episode": e,
+                "files": [{"id": f["id"], "name": f["name"], "size": int(f.get("size", 0))} for f in fs]}
                for (s, e), fs in sorted(snap["eps"].items())]
         return jsonify({"id": sid, "name": SERIES[sid]["name"], "channel": bool(SERIES[sid]["channel"]),
                         "episodes": eps})
-
-    @bp.route("/admin/series/<key>/delete", methods=["POST"])
-    def admin_delete(key):
-        err = admin_error()
-        if err:
-            return err
-        sid = find_series(key)
-        if not sid:
-            return jerr("Unknown series", 404)
-        body = request.get_json(silent=True) or {}
-        try:
-            wanted = set()
-            for e in body.get("episodes", []):
-                wanted.add((int(e.get("season", 1)), int(e["episode"])) if isinstance(e, dict) else (1, int(e)))
-        except (TypeError, ValueError, KeyError):
-            return jerr('Bad "episodes": use [650, 651] or [{"season":1,"episode":650}]', 400)
-        if not wanted:
-            return jerr("No episodes given", 400)
-        if len(wanted) > 500:
-            return jerr("Too many episodes in one request (max 500)", 400)
-
-        snap = snapshot(sid, force=True)
-        targets, missing = [], []
-        for k in sorted(wanted):
-            if k in snap["eps"]:
-                targets += [(k, f) for f in snap["eps"][k]]
-            else:
-                missing.append({"season": k[0], "episode": k[1]})
-        info = lambda k, f: {"season": k[0], "episode": k[1], "file": f["name"]}
-        if body.get("dry_run"):
-            return jsonify({"dry_run": True, "would_trash": [info(k, f) for k, f in targets], "missing": missing})
-        trashed, failed = [], []
-        for k, f in targets:
-            try:
-                trash_file(f["id"])
-                trashed.append(info(k, f))
-            except Exception as e:
-                failed.append({**info(k, f), "error": str(e)[:200]})
-        snapshot(sid, force=True)
-        print(f"[admin] {SERIES[sid]['name']}: trashed {len(trashed)} file(s), {len(failed)} failed")
-        return jsonify({"trashed": trashed, "failed": failed, "missing": missing}), (200 if not failed else 207)
 
     def start_add_job(series: dict, start: int, end: int):
         """TODO: Telegram -> Drive migration for episodes start..end of this series.
@@ -401,7 +375,7 @@ def create_app():
 
     @bp.route("/admin/series/<key>/add", methods=["POST"])
     def admin_add(key):
-        err = admin_error()
+        err = google_auth_error()
         if err:
             return err
         sid = find_series(key)
@@ -470,7 +444,9 @@ def main():
 
     app = create_app()
     shown = PUBLIC_URL or f"http://{'127.0.0.1' if args.host in ('0.0.0.0', '') else args.host}:{args.port}"
-    print(f"\nInstall in Stremio:  {shown}{'/' + SECRET if SECRET else ''}/manifest.json\n")
+    print(f"\nInstall in Stremio:  {shown}{'/' + SECRET if SECRET else ''}/manifest.json")
+    local = PUBLIC_URL or f"http://localhost:{args.port}"
+    print(f"Manage page:         {local}{'/' + SECRET if SECRET else ''}/configure   (Google sign-in needs this exact origin)\n")
     if args.host == "0.0.0.0" and not SECRET:
         print("[warn] listening on all interfaces without ADDON_SECRET - anyone with the URL can stream your files.")
     try:

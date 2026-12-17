@@ -1,258 +1,535 @@
 <!doctype html>
 <html lang="en">
+
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Google Drive addon - manage</title>
-<style>
-  :root{--bg:#fff;--fg:#1c1c1e;--muted:#6b6b70;--line:#dcdce0;--card:#f6f6f8;--accent:#3b5bdb;--danger:#d92d20;--sel:#e7ecff}
-  @media (prefers-color-scheme:dark){:root{--bg:#141417;--fg:#ececf0;--muted:#9a9aa3;--line:#2e2e35;--card:#1d1d22;--accent:#7c93ff;--danger:#ff6b60;--sel:#26305c}}
-  *{box-sizing:border-box}
-  body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;background:var(--bg);color:var(--fg)}
-  header,main{max-width:900px;margin:0 auto;padding:1rem}
-  header{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}
-  h1{font-size:1.15rem;margin:0} h2{margin:.25rem 0 0;font-size:1.2rem}
-  .muted{color:var(--muted)} .small{font-size:.85rem}
-  input,button{font:inherit;color:inherit}
-  input[type=text],input[type=password],input[type=number]{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.45rem .6rem}
-  button{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.45rem .8rem;cursor:pointer}
-  button:hover:not(:disabled){border-color:var(--accent)}
-  button:disabled{opacity:.45;cursor:not-allowed}
-  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-  button.danger{background:var(--danger);border-color:var(--danger);color:#fff}
-  #series{display:flex;flex-wrap:wrap;gap:.5rem;margin:.5rem 0 1rem}
-  .chip{padding:.5rem .9rem;border-radius:999px;border:1px solid var(--line);background:var(--card);cursor:pointer}
-  .chip[aria-pressed=true]{border-color:var(--accent);background:var(--sel);font-weight:600}
-  .toolbar{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.75rem 0}
-  .toolbar .grow{flex:1}
-  #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:.5rem}
-  .tile{display:flex;gap:.4rem;align-items:center;padding:.45rem .55rem;border:1px solid var(--line);border-radius:8px;background:var(--card);cursor:pointer;user-select:none}
-  .tile.on{background:var(--sel);border-color:var(--accent)}
-  .tile small{color:var(--muted)}
-  section.box{margin-top:1.5rem;padding:1rem;border:1px solid var(--line);border-radius:12px;background:var(--card)}
-  .row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
-  dialog{border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--fg);max-width:min(520px,92vw)}
-  dialog::backdrop{background:rgba(0,0,0,.5)}
-  #toast{position:fixed;left:50%;bottom:1rem;transform:translateX(-50%);max-width:92vw;padding:.65rem 1rem;border-radius:10px;background:var(--fg);color:var(--bg);display:none;z-index:10}
-  #toast.err{background:var(--danger);color:#fff}
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Google Drive addon - manage</title>
+  <style>
+    :root {
+      --bg: #fff;
+      --fg: #1c1c1e;
+      --muted: #6b6b70;
+      --line: #dcdce0;
+      --card: #f6f6f8;
+      --accent: #3b5bdb;
+      --danger: #d92d20;
+      --sel: #e7ecff
+    }
+
+    @media (prefers-color-scheme:dark) {
+      :root {
+        --bg: #141417;
+        --fg: #ececf0;
+        --muted: #9a9aa3;
+        --line: #2e2e35;
+        --card: #1d1d22;
+        --accent: #7c93ff;
+        --danger: #ff6b60;
+        --sel: #26305c
+      }
+    }
+
+    * {
+      box-sizing: border-box
+    }
+
+    body {
+      margin: 0;
+      font: 15px/1.45 system-ui, -apple-system, Segoe UI, sans-serif;
+      background: var(--bg);
+      color: var(--fg)
+    }
+
+    header,
+    main {
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 1rem
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: .75rem;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--line)
+    }
+
+    h1 {
+      font-size: 1.15rem;
+      margin: 0
+    }
+
+    h2 {
+      margin: .25rem 0 0;
+      font-size: 1.2rem
+    }
+
+    .muted {
+      color: var(--muted)
+    }
+
+    .small {
+      font-size: .85rem
+    }
+
+    input,
+    button {
+      font: inherit;
+      color: inherit
+    }
+
+    input[type=text],
+    input[type=number] {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: .45rem .6rem
+    }
+
+    button {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: .45rem .8rem;
+      cursor: pointer
+    }
+
+    button:hover:not(:disabled) {
+      border-color: var(--accent)
+    }
+
+    button:disabled {
+      opacity: .45;
+      cursor: not-allowed
+    }
+
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff
+    }
+
+    button.danger {
+      background: var(--danger);
+      border-color: var(--danger);
+      color: #fff
+    }
+
+    #auth {
+      display: flex;
+      gap: .5rem;
+      align-items: center
+    }
+
+    #notice {
+      margin: .75rem 0 0;
+      padding: .6rem .8rem;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--card)
+    }
+
+    #series {
+      display: flex;
+      flex-wrap: wrap;
+      gap: .5rem;
+      margin: .5rem 0 1rem
+    }
+
+    .chip {
+      padding: .5rem .9rem;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--card);
+      cursor: pointer
+    }
+
+    .chip[aria-pressed=true] {
+      border-color: var(--accent);
+      background: var(--sel);
+      font-weight: 600
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: .5rem;
+      align-items: center;
+      margin: .75rem 0
+    }
+
+    .toolbar .grow {
+      flex: 1
+    }
+
+    #grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+      gap: .5rem
+    }
+
+    .tile {
+      display: flex;
+      gap: .4rem;
+      align-items: center;
+      padding: .45rem .55rem;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--card);
+      cursor: pointer;
+      user-select: none
+    }
+
+    .tile.on {
+      background: var(--sel);
+      border-color: var(--accent)
+    }
+
+    .tile small {
+      color: var(--muted)
+    }
+
+    section.box {
+      margin-top: 1.5rem;
+      padding: 1rem;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--card)
+    }
+
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: .5rem;
+      align-items: center
+    }
+
+    dialog {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--bg);
+      color: var(--fg);
+      max-width: min(520px, 92vw)
+    }
+
+    dialog::backdrop {
+      background: rgba(0, 0, 0, .5)
+    }
+
+    #toast {
+      position: fixed;
+      left: 50%;
+      bottom: 1rem;
+      transform: translateX(-50%);
+      max-width: 92vw;
+      padding: .65rem 1rem;
+      border-radius: 10px;
+      background: var(--fg);
+      color: var(--bg);
+      display: none;
+      z-index: 10
+    }
+
+    #toast.err {
+      background: var(--danger);
+      color: #fff
+    }
+  </style>
 </head>
+
 <body>
-<header>
-  <h1>Google Drive addon</h1>
-  <label class="small muted">Admin token
-    <input id="token" type="password" autocomplete="off" placeholder="needed to delete / add" size="22">
-  </label>
-</header>
-
-<main>
-  <div id="series" role="group" aria-label="Series"></div>
-  <p id="empty" class="muted" hidden>No series configured.</p>
-
-  <div id="panel" hidden>
-    <h2 id="title"></h2>
-    <p id="summary" class="muted small"></p>
-
-    <div class="toolbar">
-      <label class="tile" style="padding:.4rem .7rem"><input id="all" type="checkbox"> Select all</label>
-      <input id="range" type="text" placeholder="range, e.g. 650-700, 705" size="22" aria-label="Select by range">
-      <button id="rangeBtn" type="button">Select range</button>
-      <button id="clear" type="button">Clear</button>
-      <span class="grow"></span>
-      <button id="refresh" type="button">Refresh</button>
-      <button id="del" class="danger" type="button" disabled>Delete selected (0)</button>
+  <header>
+    <h1>Google Drive addon</h1>
+    <div id="auth">
+      <span id="who" class="small muted"></span>
+      <button id="signin" type="button" hidden>Sign in with Google</button>
+      <button id="signout" type="button" hidden>Sign out</button>
     </div>
+  </header>
 
-    <div id="grid"></div>
-    <p id="noeps" class="muted" hidden>No episodes found in this folder yet.</p>
+  <main>
+    <p id="notice" class="small" hidden></p>
+    <div id="series" role="group" aria-label="Series"></div>
+    <p id="empty" class="muted" hidden>No series configured.</p>
 
-    <section class="box">
-      <h3 style="margin:0 0 .5rem">Add new episodes</h3>
-      <form id="addForm" class="row">
-        <label>From <input id="from" type="number" min="1" required style="width:6.5rem"></label>
-        <label>To <input id="to" type="number" min="1" required style="width:6.5rem"></label>
-        <button id="addBtn" class="primary" type="submit">Add</button>
-      </form>
-      <p id="addMsg" class="small muted" style="margin:.5rem 0 0"></p>
-    </section>
-  </div>
-</main>
+    <div id="panel" hidden>
+      <h2 id="title"></h2>
+      <p id="summary" class="muted small"></p>
 
-<dialog id="dlg">
-  <form method="dialog">
-    <h3 style="margin-top:0">Move to Drive trash?</h3>
-    <p id="dlgText"></p>
-    <p class="muted small">Files go to the trash in Google Drive and can be restored from there.</p>
-    <div class="row" style="justify-content:flex-end">
-      <button value="cancel">Cancel</button>
-      <button id="dlgOk" value="ok" class="danger">Move to trash</button>
+      <div class="toolbar">
+        <label class="tile" style="padding:.4rem .7rem"><input id="all" type="checkbox"> Select all</label>
+        <input id="range" type="text" placeholder="range, e.g. 650-700, 705" size="22" aria-label="Select by range">
+        <button id="rangeBtn" type="button">Select range</button>
+        <button id="clear" type="button">Clear</button>
+        <span class="grow"></span>
+        <button id="refresh" type="button">Refresh</button>
+        <button id="del" class="danger" type="button" disabled>Delete selected (0)</button>
+      </div>
+
+      <div id="grid"></div>
+      <p id="noeps" class="muted" hidden>No episodes found in this folder yet.</p>
+
+      <section class="box">
+        <h3 style="margin:0 0 .5rem">Add new episodes</h3>
+        <form id="addForm" class="row">
+          <label>From <input id="from" type="number" min="1" required style="width:6.5rem"></label>
+          <label>To <input id="to" type="number" min="1" required style="width:6.5rem"></label>
+          <button id="addBtn" class="primary" type="submit">Add</button>
+        </form>
+        <p id="addMsg" class="small muted" style="margin:.5rem 0 0"></p>
+      </section>
     </div>
-  </form>
-</dialog>
-<div id="toast" role="status"></div>
+  </main>
 
-<script>
-"use strict";
-// All URLs are relative, so a secret path prefix (".../<secret>/configure") is kept automatically.
-const $ = id => document.getElementById(id);
-const state = { list: [], sid: null, eps: [], channel: false, sel: new Set() };
-const key = e => e.season + ":" + e.episode;
+  <dialog id="dlg">
+    <form method="dialog">
+      <h3 style="margin-top:0">Move to Drive trash?</h3>
+      <p id="dlgText"></p>
+      <p class="muted small">Files go to the trash in your Google Drive and can be restored from there.</p>
+      <div class="row" style="justify-content:flex-end">
+        <button value="cancel">Cancel</button>
+        <button id="dlgOk" value="ok" class="danger">Move to trash</button>
+      </div>
+    </form>
+  </dialog>
+  <div id="toast" role="status"></div>
 
-// ---- admin token (kept for this browser tab only) ----
-try { $("token").value = sessionStorage.getItem("adminToken") || ""; } catch (_) {}
-$("token").addEventListener("input", () => { try { sessionStorage.setItem("adminToken", $("token").value); } catch (_) {} });
+  <script>
+    "use strict";
+    // Viewing needs no login. Deleting / adding need you to sign in with Google (only this page uses it):
+    //  - delete: this page trashes the files straight from your browser with YOUR Google token (you own the files)
+    //  - add:    the token is sent to the server, which checks it belongs to an allowed account
+    // All server URLs are relative, so a secret path prefix (".../<secret>/configure") is kept automatically.
+    const $ = id => document.getElementById(id);
+    const SCOPES = "https://www.googleapis.com/auth/drive openid email";
+    const state = { list: [], sid: null, eps: [], channel: false, sel: new Set(), cfg: { enabled: false, clientId: "" } };
+    const auth = { token: null, exp: 0, email: "" };
+    const key = e => e.season + ":" + e.episode;
+    const mb = n => Math.round(n / 1e6);
+    const totalSize = e => e.files.reduce((n, f) => n + f.size, 0);
 
-function toast(msg, isErr) {
-  const t = $("toast"); t.textContent = msg; t.className = isErr ? "err" : ""; t.style.display = "block";
-  clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", isErr ? 7000 : 3500);
-}
+    function toast(msg, isErr) {
+      const t = $("toast"); t.textContent = msg; t.className = isErr ? "err" : ""; t.style.display = "block";
+      clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", isErr ? 8000 : 3500);
+    }
 
-async function api(path, body) {
-  const opt = { headers: {} };
-  if (body !== undefined) {
-    opt.method = "POST"; opt.body = JSON.stringify(body);
-    opt.headers["Content-Type"] = "application/json";
-    opt.headers["X-Admin-Token"] = $("token").value;
-  }
-  const r = await fetch(path, opt);
-  let data = null; try { data = await r.json(); } catch (_) {}
-  if (!r.ok && r.status !== 207) throw new Error((data && data.error) || ("HTTP " + r.status));
-  return data;
-}
+    async function api(path, body, token) {
+      const opt = { headers: {} };
+      if (body !== undefined) {
+        opt.method = "POST"; opt.body = JSON.stringify(body); opt.headers["Content-Type"] = "application/json";
+        if (token) opt.headers["Authorization"] = "Bearer " + token;
+      }
+      const r = await fetch(path, opt);
+      let data = null; try { data = await r.json(); } catch (_) { }
+      if (!r.ok) throw new Error((data && data.error) || ("HTTP " + r.status));
+      return data;
+    }
 
-// "650,651,652,655" -> "650-652, 655"
-function compact(nums) {
-  nums = [...new Set(nums)].sort((a, b) => a - b); const out = [];
-  for (let i = 0; i < nums.length; ) {
-    let j = i; while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
-    out.push(j > i ? nums[i] + "-" + nums[j] : String(nums[i])); i = j + 1;
-  }
-  return out.join(", ");
-}
+    // "650,651,652,655" -> "650-652, 655"
+    function compact(nums) {
+      nums = [...new Set(nums)].sort((a, b) => a - b); const out = [];
+      for (let i = 0; i < nums.length;) {
+        let j = i; while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
+        out.push(j > i ? nums[i] + "-" + nums[j] : String(nums[i])); i = j + 1;
+      }
+      return out.join(", ");
+    }
 
-// ---- series list ----
-async function loadSeries() {
-  try { state.list = await api("api/series"); } catch (e) { toast("Could not load series: " + e.message, true); return; }
-  const box = $("series"); box.textContent = "";
-  $("empty").hidden = state.list.length > 0;
-  for (const s of state.list) {
-    const b = document.createElement("button");
-    b.type = "button"; b.className = "chip"; b.setAttribute("aria-pressed", "false"); b.dataset.sid = s.id;
-    b.textContent = s.name + (s.episodes != null ? "  (" + s.episodes + ")" : "");
-    b.addEventListener("click", () => focusSeries(s.id));
-    box.appendChild(b);
-  }
-  const want = decodeURIComponent(location.hash.slice(1));
-  const start = state.list.find(s => s.id === want) || state.list[0];
-  if (start) focusSeries(start.id);
-}
+    // ---------------- Google sign-in (Google Identity Services, token flow) ----------------
+    function loadGis() {
+      return new Promise((resolve, reject) => {
+        if (window.google && google.accounts && google.accounts.oauth2) return resolve();
+        const s = document.createElement("script"); s.src = "https://accounts.google.com/gsi/client";
+        s.onload = resolve; s.onerror = () => reject(new Error("Could not load Google sign-in (blocked or offline?)"));
+        document.head.appendChild(s);
+      });
+    }
 
-async function focusSeries(sid, refresh) {
-  state.sid = sid; state.sel.clear(); history.replaceState(null, "", "#" + encodeURIComponent(sid));
-  document.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.sid === sid)));
-  let data;
-  try { data = await api("api/series/" + encodeURIComponent(sid) + "/episodes" + (refresh ? "?refresh=1" : "")); }
-  catch (e) { toast(e.message, true); return; }
-  state.eps = data.episodes; state.channel = data.channel;
-  $("panel").hidden = false; $("title").textContent = data.name;
-  renderGrid();
-  $("addMsg").textContent = state.channel ? "" : "No Telegram channel configured for this series (4th field of SERIES), so adding is disabled.";
-  $("addBtn").disabled = !state.channel;
-  const last = state.eps.length ? Math.max(...state.eps.map(e => e.episode)) : 0;
-  $("from").value = last + 1; $("to").value = last + 1;
-}
+    async function requestToken() {
+      await loadGis();
+      const r = await new Promise((resolve, reject) => {
+        const client = google.accounts.oauth2.initTokenClient({
+          client_id: state.cfg.clientId, scope: SCOPES,
+          callback: resp => resp.error ? reject(new Error(resp.error_description || resp.error)) : resolve(resp),
+          error_callback: e => reject(new Error(e && e.type === "popup_closed" ? "Sign-in cancelled" : ((e && e.type) || "Sign-in failed"))),
+        });
+        client.requestAccessToken({ prompt: "" });
+      });
+      auth.token = r.access_token; auth.exp = Date.now() + (Number(r.expires_in || 3600) - 60) * 1000; auth.email = "";
+      try { // show which account is signed in
+        const u = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", { headers: { Authorization: "Bearer " + auth.token } });
+        if (u.ok) auth.email = (await u.json()).email || "";
+      } catch (_) { }
+      try { sessionStorage.setItem("gauth", JSON.stringify(auth)); } catch (_) { }
+      renderAuth();
+      return auth.token;
+    }
 
-// ---- episode grid ----
-function renderGrid() {
-  const g = $("grid"); g.textContent = "";
-  $("noeps").hidden = state.eps.length > 0;
-  for (const e of state.eps) {
-    const lab = document.createElement("label"); lab.className = "tile"; lab.dataset.k = key(e);
-    const cb = document.createElement("input"); cb.type = "checkbox"; cb.dataset.k = key(e);
-    const t = document.createElement("span"); t.textContent = (e.season !== 1 ? "S" + e.season + " " : "") + e.episode;
-    lab.title = Math.round(e.size / 1e6) + " MB" + (e.files > 1 ? ", " + e.files + " files" : "");
-    lab.append(cb, t);
-    if (e.files > 1) { const m = document.createElement("small"); m.textContent = "×" + e.files; lab.append(m); }
-    g.appendChild(lab);
-  }
-  updateSel();
-}
+    async function ensureToken() {
+      if (!state.cfg.enabled) throw new Error("Sign-in is not configured on the server (GOOGLE_CLIENT_ID / ALLOWED_EMAIL)");
+      if (auth.token && Date.now() < auth.exp) return auth.token;
+      return requestToken();
+    }
 
-function updateSel() {
-  document.querySelectorAll("#grid .tile").forEach(l => {
-    const on = state.sel.has(l.dataset.k); l.classList.toggle("on", on); l.querySelector("input").checked = on;
-  });
-  const n = state.sel.size, total = state.eps.length;
-  $("all").checked = total > 0 && n === total; $("all").indeterminate = n > 0 && n < total;
-  $("del").disabled = n === 0; $("del").textContent = "Delete selected (" + n + ")";
-  const nums = state.eps.filter(e => state.sel.has(key(e))).map(e => e.episode);
-  $("summary").textContent = state.eps.length + " episode(s) in Drive" + (n ? " - selected: " + compact(nums) : "");
-}
+    function signOut() {
+      const t = auth.token; auth.token = null; auth.exp = 0; auth.email = "";
+      try { sessionStorage.removeItem("gauth"); } catch (_) { }
+      try { if (t && window.google && google.accounts) google.accounts.oauth2.revoke(t, () => { }); } catch (_) { }
+      renderAuth();
+    }
 
-$("grid").addEventListener("change", ev => {
-  const k = ev.target.dataset.k; if (!k) return;
-  ev.target.checked ? state.sel.add(k) : state.sel.delete(k); updateSel();
-});
-$("all").addEventListener("change", ev => {
-  state.sel = ev.target.checked ? new Set(state.eps.map(key)) : new Set(); updateSel();
-});
-$("clear").addEventListener("click", () => { state.sel.clear(); updateSel(); });
-$("refresh").addEventListener("click", () => focusSeries(state.sid, true));
+    function renderAuth() {
+      const signedIn = !!auth.token && Date.now() < auth.exp;
+      $("signin").hidden = !state.cfg.enabled || signedIn; $("signout").hidden = !signedIn;
+      $("who").textContent = signedIn ? ("Signed in" + (auth.email ? ": " + auth.email : "")) : "";
+      const n = $("notice");
+      n.hidden = state.cfg.enabled;
+      if (!state.cfg.enabled) n.textContent = "Viewing only: set GOOGLE_CLIENT_ID and ALLOWED_EMAIL on the server to enable sign-in, delete and add.";
+    }
+    $("signin").addEventListener("click", () => requestToken().catch(e => toast(e.message, true)));
+    $("signout").addEventListener("click", signOut);
 
-$("rangeBtn").addEventListener("click", () => {
-  const wanted = new Set();
-  for (const part of $("range").value.split(",")) {
-    const m = part.trim().match(/^(\d+)\s*(?:-\s*(\d+))?$/); if (!m) continue;
-    const a = +m[1], b = m[2] ? +m[2] : a; for (let i = Math.min(a, b); i <= Math.max(a, b); i++) wanted.add(i);
-  }
-  if (!wanted.size) { toast("Use a format like 650-700, 705", true); return; }
-  let hit = 0;
-  for (const e of state.eps) if (wanted.has(e.episode)) { state.sel.add(key(e)); hit++; }
-  updateSel(); toast(hit + " episode(s) selected");
-});
+    // ---------------- series + episodes ----------------
+    async function loadSeries() {
+      try { state.cfg = await api("api/config"); } catch (_) { }
+      try { const saved = JSON.parse(sessionStorage.getItem("gauth") || "null"); if (saved && saved.exp > Date.now()) Object.assign(auth, saved); } catch (_) { }
+      renderAuth();
+      try { state.list = await api("api/series"); } catch (e) { toast("Could not load series: " + e.message, true); return; }
+      const box = $("series"); box.textContent = "";
+      $("empty").hidden = state.list.length > 0;
+      for (const s of state.list) {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "chip"; b.setAttribute("aria-pressed", "false"); b.dataset.sid = s.id;
+        b.textContent = s.name + (s.episodes != null ? "  (" + s.episodes + ")" : "");
+        b.addEventListener("click", () => focusSeries(s.id));
+        box.appendChild(b);
+      }
+      const want = decodeURIComponent(location.hash.slice(1));
+      const start = state.list.find(s => s.id === want) || state.list[0];
+      if (start) focusSeries(start.id);
+    }
 
-// ---- delete (with confirmation dialog) ----
-$("del").addEventListener("click", () => {
-  const chosen = state.eps.filter(e => state.sel.has(key(e)));
-  const files = chosen.reduce((n, e) => n + e.files, 0);
-  const name = state.list.find(s => s.id === state.sid).name;
-  $("dlgText").textContent = "Series: " + name + ". Episodes: " + compact(chosen.map(e => e.episode)) +
-                             " (" + chosen.length + " episode(s), " + files + " file(s)).";
-  $("dlg").showModal();
-});
-$("dlg").addEventListener("close", async () => {
-  if ($("dlg").returnValue !== "ok") return;
-  const eps = state.eps.filter(e => state.sel.has(key(e))).map(e => ({ season: e.season, episode: e.episode }));
-  $("del").disabled = true;
-  try {
-    const r = await api("admin/series/" + encodeURIComponent(state.sid) + "/delete", { episodes: eps });
-    if (r.failed && r.failed.length) toast(r.trashed.length + " trashed, " + r.failed.length + " failed: " + r.failed[0].error, true);
-    else toast(r.trashed.length + " file(s) moved to trash");
-  } catch (e) { toast(e.message, true); }
-  await focusSeries(state.sid, true); loadCounts();
-});
+    async function focusSeries(sid, refresh) {
+      state.sid = sid; state.sel.clear(); history.replaceState(null, "", "#" + encodeURIComponent(sid));
+      document.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.sid === sid)));
+      let data;
+      try { data = await api("api/series/" + encodeURIComponent(sid) + "/episodes" + (refresh ? "?refresh=1" : "")); }
+      catch (e) { toast(e.message, true); return; }
+      state.eps = data.episodes; state.channel = data.channel;
+      $("panel").hidden = false; $("title").textContent = data.name;
+      renderGrid();
+      $("addMsg").textContent = state.channel ? "" : "No Telegram channel configured for this series (4th field of SERIES), so adding is disabled.";
+      $("addBtn").disabled = !state.channel;
+      const last = state.eps.length ? Math.max(...state.eps.map(e => e.episode)) : 0;
+      $("from").value = last + 1; $("to").value = last + 1;
+    }
 
-// ---- add (calls the not-yet-implemented endpoint) ----
-$("addForm").addEventListener("submit", async ev => {
-  ev.preventDefault();
-  try {
-    const r = await api("admin/series/" + encodeURIComponent(state.sid) + "/add", { start: +$("from").value, end: +$("to").value });
-    $("addMsg").textContent = "Request accepted for episodes " + r.start + "-" + r.end + (r.implemented ? "." : " (the server endpoint is a placeholder - nothing is downloaded yet).");
-  } catch (e) { $("addMsg").textContent = ""; toast(e.message, true); }
-});
+    function renderGrid() {
+      const g = $("grid"); g.textContent = "";
+      $("noeps").hidden = state.eps.length > 0;
+      for (const e of state.eps) {
+        const lab = document.createElement("label"); lab.className = "tile"; lab.dataset.k = key(e);
+        const cb = document.createElement("input"); cb.type = "checkbox"; cb.dataset.k = key(e);
+        const t = document.createElement("span"); t.textContent = (e.season !== 1 ? "S" + e.season + " " : "") + e.episode;
+        lab.title = mb(totalSize(e)) + " MB" + (e.files.length > 1 ? ", " + e.files.length + " files" : "");
+        lab.append(cb, t);
+        if (e.files.length > 1) { const m = document.createElement("small"); m.textContent = "×" + e.files.length; lab.append(m); }
+        g.appendChild(lab);
+      }
+      updateSel();
+    }
 
-// refresh the episode counts shown on the series chips
-async function loadCounts() {
-  try {
-    state.list = await api("api/series");
-    document.querySelectorAll(".chip").forEach(c => {
-      const s = state.list.find(x => x.id === c.dataset.sid);
-      if (s) c.textContent = s.name + (s.episodes != null ? "  (" + s.episodes + ")" : "");
+    function updateSel() {
+      document.querySelectorAll("#grid .tile").forEach(l => {
+        const on = state.sel.has(l.dataset.k); l.classList.toggle("on", on); l.querySelector("input").checked = on;
+      });
+      const n = state.sel.size, total = state.eps.length;
+      $("all").checked = total > 0 && n === total; $("all").indeterminate = n > 0 && n < total;
+      $("del").disabled = n === 0; $("del").textContent = "Delete selected (" + n + ")";
+      const nums = state.eps.filter(e => state.sel.has(key(e))).map(e => e.episode);
+      $("summary").textContent = state.eps.length + " episode(s) in Drive" + (n ? " - selected: " + compact(nums) : "");
+    }
+
+    $("grid").addEventListener("change", ev => {
+      const k = ev.target.dataset.k; if (!k) return;
+      ev.target.checked ? state.sel.add(k) : state.sel.delete(k); updateSel();
     });
-  } catch (_) {}
-}
+    $("all").addEventListener("change", ev => { state.sel = ev.target.checked ? new Set(state.eps.map(key)) : new Set(); updateSel(); });
+    $("clear").addEventListener("click", () => { state.sel.clear(); updateSel(); });
+    $("refresh").addEventListener("click", () => focusSeries(state.sid, true));
 
-loadSeries();
-</script>
+    $("rangeBtn").addEventListener("click", () => {
+      const wanted = new Set();
+      for (const part of $("range").value.split(",")) {
+        const m = part.trim().match(/^(\d+)\s*(?:-\s*(\d+))?$/); if (!m) continue;
+        const a = +m[1], b = m[2] ? +m[2] : a; for (let i = Math.min(a, b); i <= Math.max(a, b); i++) wanted.add(i);
+      }
+      if (!wanted.size) { toast("Use a format like 650-700, 705", true); return; }
+      let hit = 0;
+      for (const e of state.eps) if (wanted.has(e.episode)) { state.sel.add(key(e)); hit++; }
+      updateSel(); toast(hit + " episode(s) selected");
+    });
+
+    // ---------------- delete: your browser -> Drive API, with your token ----------------
+    async function trashFile(id, token) {
+      const r = await fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(id) + "?supportsAllDrives=true", {
+        method: "PATCH", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({ trashed: true }),
+      });
+      if (!r.ok) { let m = ""; try { m = (await r.json()).error.message; } catch (_) { } throw new Error(r.status + (m ? ": " + m : "")); }
+    }
+
+    $("del").addEventListener("click", () => {
+      const chosen = state.eps.filter(e => state.sel.has(key(e)));
+      const files = chosen.reduce((n, e) => n + e.files.length, 0);
+      const name = state.list.find(s => s.id === state.sid).name;
+      $("dlgText").textContent = "Series: " + name + ". Episodes: " + compact(chosen.map(e => e.episode)) +
+        " (" + chosen.length + " episode(s), " + files + " file(s)).";
+      $("dlg").showModal();
+    });
+
+    $("dlg").addEventListener("close", async () => {
+      if ($("dlg").returnValue !== "ok") return;
+      const files = state.eps.filter(e => state.sel.has(key(e))).flatMap(e => e.files);
+      $("del").disabled = true;
+      let token;
+      try { token = await ensureToken(); } catch (e) { toast(e.message, true); updateSel(); return; }
+      let done = 0, failed = [];
+      for (const f of files) {
+        try { await trashFile(f.id, token); done++; } catch (e) { failed.push(f.name + " - " + e.message); }
+        toast("Moving to trash... " + (done + failed.length) + "/" + files.length);
+      }
+      if (failed.length) toast(done + " trashed, " + failed.length + " failed. " + failed[0] +
+        (/403/.test(failed[0]) ? " (is this the Google account that owns the files?)" : ""), true);
+      else toast(done + " file(s) moved to trash");
+      await focusSeries(state.sid, true); loadCounts();
+    });
+
+    // ---------------- add (server checks your Google token; the job itself is a placeholder) ----------------
+    $("addForm").addEventListener("submit", async ev => {
+      ev.preventDefault();
+      try {
+        const token = await ensureToken();
+        const r = await api("admin/series/" + encodeURIComponent(state.sid) + "/add", { start: +$("from").value, end: +$("to").value }, token);
+        $("addMsg").textContent = "Request accepted for episodes " + r.start + "-" + r.end + (r.implemented ? "." : " (the server endpoint is a placeholder - nothing is downloaded yet).");
+      } catch (e) { $("addMsg").textContent = ""; toast(e.message, true); }
+    });
+
+    async function loadCounts() {
+      try {
+        state.list = await api("api/series");
+        document.querySelectorAll(".chip").forEach(c => {
+          const s = state.list.find(x => x.id === c.dataset.sid);
+          if (s) c.textContent = s.name + (s.episodes != null ? "  (" + s.episodes + ")" : "");
+        });
+      } catch (_) { }
+    }
+
+    loadSeries();
+  </script>
 </body>
+
 </html>
